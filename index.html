@@ -33,6 +33,7 @@
       <li>Gratis y de código abierto</li>
       <li>Sin instalar nada para convertir</li>
       <li>Windows · Linux · macOS</li>
+      <li>APK completa siempre, aunque pese GB</li>
     </ul>
   </section>
 
@@ -40,7 +41,7 @@
     <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Soltar o elegir una APK">
       <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       <p class="dz-title">Suelta tu APK aquí</p>
-      <p class="dz-sub">o haz clic para elegirla · .apk, .apks, .xapk, .apkm · hasta ~500 MB en el navegador</p>
+      <p class="dz-sub">o haz clic para elegirla · .apk, .apks, .xapk, .apkm · las grandes se procesan por partes</p>
       <input id="fileInput" type="file" accept=".apk,.apks,.xapk,.apkm,application/vnd.android.package-archive" hidden>
     </div>
     <div class="demo-row">
@@ -52,6 +53,10 @@
       <div class="log-head">
         <span id="workTitle">Analizando…</span>
         <button id="resetBtn" type="button" class="btn ghost small">Otra APK</button>
+      </div>
+      <div id="progressWrap" class="progress-wrap" hidden>
+        <div class="progress"><div id="progressBar" class="progress-bar"></div></div>
+        <p id="progressText" class="muted small"></p>
       </div>
       <ol id="log" class="log" aria-live="polite"></ol>
       <div id="errorBox" class="error" hidden></div>
@@ -142,6 +147,7 @@
 
   <section id="faq" class="section">
     <h2>Preguntas frecuentes</h2>
+    <details><summary>¿Y si la APK es enorme, de varios GB?</summary><p>Los paquetes la llevan <strong>completa siempre</strong>. Si pasa de 128 MB, antes te avisa de que puede crashear el navegador y, si aceptas, la procesa por partes: lectura trozo a trozo con barra de progreso, extracción archivo a archivo y ZIP (ZIP64 si pasa de 4 GB) montado sin copiar la APK entera en memoria, que es lo que suele tumbar la pestaña. Si cancelas el aviso, no se procesa nada.</p></details>
     <details><summary>¿Es un emulador?</summary><p>No para las apps convertibles: la parte web de la APK corre tal cual como app de escritorio. Para las nativas, AnyDroid no finge: te prepara el paquete para un runtime (Waydroid en Linux, emulador oficial en Windows) y te dice por qué.</p></details>
     <details><summary>¿Mis archivos se suben a algún servidor?</summary><p>No. Todo el análisis y la conversión ocurren en tu navegador. Puedes desconectar internet después de cargar la página y seguirá funcionando.</p></details>
     <details><summary>¿De dónde saco las APK?</summary><p>De tus propias apps y juegos. AnyDroid no incluye ni distribuye ninguna app, igual que AnyPS5 no incluye juegos. Usa solo APKs que tengas derecho a usar.</p></details>

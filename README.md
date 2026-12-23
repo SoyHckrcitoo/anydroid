@@ -69,3 +69,11 @@ Android es una marca de Google LLC. AnyDroid no incluye ni distribuye
 ninguna app: usa solo APKs tuyas o que tengas derecho a usar.
 
 Licencia MIT.
+
+## APKs enormes
+
+Los paquetes llevan la APK completa siempre, aunque pese GB. Si pasa de
+128 MB, la web avisa de que puede crashear el navegador y, si aceptas,
+la procesa por partes: lectura trozo a trozo con progreso, CRC
+incremental, extraccion archivo a archivo y ZIP/ZIP64 montado por
+partes sin copiar la APK entera en memoria.
