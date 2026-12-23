@@ -33,7 +33,7 @@ async function main() {
   check('demo: puntuacion alta', a.score >= 80, a.score);
 
   const webZip = await core.buildWebZip(a, () => {});
-  const wz = new core.ZipReader(webZip.bytes);
+  const wz = new core.ZipReader(Buffer.concat(webZip.parts.map(x=>Buffer.from(x))));
   check('web zip: index en raiz', wz.has('index.html'));
   check('web zip: puente incluido', wz.has('anydroid-bridge.js'));
   check('web zip: lanzadores', wz.has('anydroid-iniciar.bat') && wz.has('anydroid-iniciar.sh'));
@@ -41,7 +41,7 @@ async function main() {
   check('web zip: puente inyectado', indexHtml.includes('anydroid-bridge.js'));
 
   const elZip = await core.buildElectronZip(a, () => {});
-  const ez = new core.ZipReader(elZip.bytes);
+  const ez = new core.ZipReader(Buffer.concat(elZip.parts.map(x=>Buffer.from(x))));
   check('electron zip: main + package + app', ez.has('main.js') && ez.has('package.json') && ez.has('app/index.html'));
   const pkg = JSON.parse(core.utf8Decode(await ez.extractByName('package.json')));
   check('electron zip: scripts dist', !!pkg.scripts['dist:win'] && !!pkg.scripts['dist:linux']);
@@ -61,10 +61,10 @@ async function main() {
   check('unity: sin raiz web', !na.webRoot);
 
   const linuxBundle = core.buildRuntimeBundle(na, 'linux');
-  const lz = new core.ZipReader(linuxBundle.bytes);
+  const lz = new core.ZipReader(Buffer.concat(linuxBundle.parts.map(x=>Buffer.from(x))));
   check('bundle linux: apk + script + informe', lz.has('app.apk') && lz.has('jugar.sh') && lz.has('anydroid-informe.json'));
   const winBundle = core.buildRuntimeBundle(na, 'windows');
-  const winz = new core.ZipReader(winBundle.bytes);
+  const winz = new core.ZipReader(Buffer.concat(winBundle.parts.map(x=>Buffer.from(x))));
   check('bundle windows: apk + bat', winz.has('app.apk') && winz.has('jugar.bat'));
 
   /* 4. APK real del workspace (MoonClient Bedrock), si existe */
