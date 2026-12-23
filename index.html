@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AnyDroid — Convierte APK a Windows y Linux</title>
-<meta name="description" content="AnyDroid analiza tu APK en tu navegador y la convierte en app de Windows y Linux cuando es posible, sin emulador. Como AnyPS5, pero para Android.">
+<meta name="description" content="AnyDroid analiza tu APK o XAPK en tu navegador y te da siempre un .exe funcional de Windows: sin emulador si la app es web, y con el runtime Android de tu PC si es nativa. Como AnyPS5, pero para Android.">
 <meta name="theme-color" content="#0a0f0d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230a0f0d'/%3E%3Cpath d='M28 72V44a22 22 0 0 1 44 0v28' fill='none' stroke='%233ddc84' stroke-width='9' stroke-linecap='round'/%3E%3Ccircle cx='41' cy='52' r='5' fill='%233ddc84'/%3E%3Ccircle cx='59' cy='52' r='5' fill='%233ddc84'/%3E%3Cpath d='M34 30 26 16M66 30l8-14' stroke='%233ddc84' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -27,20 +27,22 @@
   <section class="hero">
     <p class="kicker">Como AnyPS5, pero para APK</p>
     <h1>Juega a tus apps de Android<br>en Windows y Linux.</h1>
-    <p class="sub">Suelta una APK y AnyDroid la analiza <strong>en tu navegador</strong> — el archivo nunca sale de tu dispositivo — y la convierte en app de escritorio cuando la app lo permite, <strong>sin emulador</strong>. Y cuando no se puede, te lo dice claro y te prepara el paquete con runtime.</p>
+    <p class="sub">Suelta una APK o un XAPK y AnyDroid lo analiza <strong>en tu navegador</strong> — el archivo nunca sale de tu dispositivo — y te da <strong>siempre un .exe funcional</strong>: sin emulador si la app es web por dentro, y si es nativa el .exe la instala y la abre en el runtime Android de tu PC. Sin humo: te dice claro qué es cada caso.</p>
     <ul class="chips">
       <li>100% local y privado</li>
       <li>Gratis y de código abierto</li>
       <li>Sin instalar nada para convertir</li>
       <li>Windows · Linux · macOS</li>
+      <li>XAPK completo: splits + OBB incluidos</li>
+      <li>.exe funcional siempre</li>
       <li>APK completa siempre, aunque pese GB</li>
     </ul>
   </section>
 
   <section id="conversor" class="converter" aria-label="Conversor de APK">
-    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Soltar o elegir una APK">
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Soltar o elegir una APK o XAPK">
       <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      <p class="dz-title">Suelta tu APK aquí</p>
+      <p class="dz-title">Suelta tu APK o XAPK aquí</p>
       <p class="dz-sub">o haz clic para elegirla · .apk, .apks, .xapk, .apkm · las grandes se procesan por partes</p>
       <input id="fileInput" type="file" accept=".apk,.apks,.xapk,.apkm,application/vnd.android.package-archive" hidden>
     </div>
@@ -97,6 +99,7 @@
 
       <h4 class="dl-title">Descargar conversión</h4>
       <div id="downloads" class="downloads"></div>
+      <p id="exeNote" class="muted small"></p>
       <p class="muted small">Todo se genera en tu navegador. Nada se sube a ningún servidor.</p>
     </article>
   </section>
@@ -112,18 +115,18 @@
       <div class="card">
         <span class="step">2</span>
         <h3>Convierte lo convertible</h3>
-        <p>Si la app es web por dentro, extrae esa parte tal cual y la empaqueta como app de escritorio (Electron) y como versión web jugable. Eso es conversión de verdad, sin emulador.</p>
+        <p>Si la app es web por dentro, extrae esa parte tal cual y te da un .exe que la abre en tu navegador sin emulador, además de la versión web jugable y el proyecto Electron. Eso es conversión de verdad.</p>
       </div>
       <div class="card">
         <span class="step">3</span>
-        <h3>Y no te engaña con el resto</h3>
-        <p>Si es nativa ARM, ninguna web puede volverla un .exe mágicamente. AnyDroid te prepara el paquete para Waydroid (Linux) o el emulador oficial (Windows) y te explica el bloqueo exacto.</p>
+        <h3>.exe siempre, sin engañarte</h3>
+        <p>Si es nativa ARM, ninguna web puede volverla Windows nativo mágicamente. Pero el .exe de AnyDroid sí existe y funciona: lleva la APK completa (con los splits y OBB del XAPK) dentro, busca tu runtime Android (emulador oficial, BlueStacks, LDPlayer…), la instala y la abre. Si no tienes ninguno, te guía a instalar el oficial gratuito.</p>
       </div>
     </div>
     <div class="honest">
       <h3>La verdad técnica, sin humo</h3>
       <p>AnyPS5 funciona porque la PS5 usa el mismo procesador x86-64 que un PC: solo hay que reenlazar el ejecutable y reimplementar las librerías del sistema. En Android la cosa es distinta: la mayoría de apps mezclan código Kotlin/Java que llama a las APIs de Android con librerías ARM. Convertir eso a nativo exige una <strong>capa de compatibilidad</strong> que reimplemente Android entero, como Wine hace con Windows. Eso es un proyecto de años, no un botón.</p>
-      <p>Por eso AnyDroid hace hoy lo que sí es real: convierte sin emulador las apps web (que son muchísimas: juegos HTML5, Capacitor, Cordova, Ionic, Construct, RPG Maker…), analiza cualquier APK a fondo y empaqueta el resto para ejecutarlo en PC con el mejor runtime disponible. La capa de compatibilidad nativa es el camino, y el informe de cada APK dice qué tan lejos está cada app.</p>
+      <p>Por eso AnyDroid hace hoy lo que sí es real: convierte sin emulador las apps web (que son muchísimas: juegos HTML5, Capacitor, Cordova, Ionic, Construct, RPG Maker…), analiza cualquier APK/XAPK a fondo —splits y OBB incluidos— y para el resto te da un .exe funcional que lo instala y lo abre en el runtime Android de tu PC, además de los paquetes para Waydroid (Linux) y emulador oficial (Windows). La capa de compatibilidad nativa es el camino, y el informe de cada app dice qué tan lejos está.</p>
     </div>
   </section>
 
@@ -133,12 +136,12 @@
       <table>
         <thead><tr><th>Tipo de app</th><th>Resultado</th><th>Cómo</th></tr></thead>
         <tbody>
-          <tr><td>Capacitor / Cordova / Ionic</td><td><span class="badge ok">Sin emulador</span></td><td>Se extrae la web y se empaqueta con Electron</td></tr>
-          <tr><td>Juegos HTML5 (Construct, RPG Maker, Phaser…)</td><td><span class="badge ok">Sin emulador</span></td><td>Versión web jugable + app de escritorio</td></tr>
-          <tr><td>Kotlin/Java puro, sin librerías nativas</td><td><span class="badge mid">Runtime</span></td><td>Paquete Waydroid / emulador; candidata a capa nativa</td></tr>
-          <tr><td>React Native</td><td><span class="badge mid">Runtime</span></td><td>El JS se extrae, pero los módulos nativos no</td></tr>
-          <tr><td>Flutter</td><td><span class="badge mid">Runtime</span></td><td>Compilado AOT para ARM; sin fuente no hay port</td></tr>
-          <tr><td>Unity / Unreal / Godot</td><td><span class="badge mid">Runtime</span></td><td>Motor nativo ARM; el port real sale del proyecto</td></tr>
+          <tr><td>Capacitor / Cordova / Ionic</td><td><span class="badge ok">Sin emulador</span></td><td>.exe que abre la web en tu navegador + proyecto Electron</td></tr>
+          <tr><td>Juegos HTML5 (Construct, RPG Maker, Phaser…)</td><td><span class="badge ok">Sin emulador</span></td><td>.exe funcional + versión web jugable</td></tr>
+          <tr><td>Kotlin/Java puro, sin librerías nativas</td><td><span class="badge mid">Runtime</span></td><td>.exe que lo instala en tu runtime Android; candidata a capa nativa</td></tr>
+          <tr><td>React Native</td><td><span class="badge mid">Runtime</span></td><td>.exe con runtime; el JS se extrae, los módulos nativos no</td></tr>
+          <tr><td>Flutter</td><td><span class="badge mid">Runtime</span></td><td>.exe con runtime; compilado AOT para ARM, sin fuente no hay port</td></tr>
+          <tr><td>Unity / Unreal / Godot</td><td><span class="badge mid">Runtime</span></td><td>.exe con runtime (splits + OBB incluidos); el port real sale del proyecto</td></tr>
           <tr><td>Apps con Play Services / compras Play</td><td><span class="badge bad">Parcial</span></td><td>Arrancan, pero esas funciones no existen en PC</td></tr>
         </tbody>
       </table>
@@ -148,11 +151,12 @@
   <section id="faq" class="section">
     <h2>Preguntas frecuentes</h2>
     <details><summary>¿Y si la APK es enorme, de varios GB?</summary><p>Los paquetes la llevan <strong>completa siempre</strong>. Si pasa de 128 MB, antes te avisa de que puede crashear el navegador y, si aceptas, la procesa por partes: lectura trozo a trozo con barra de progreso, extracción archivo a archivo y ZIP (ZIP64 si pasa de 4 GB) montado sin copiar la APK entera en memoria, que es lo que suele tumbar la pestaña. Si cancelas el aviso, no se procesa nada.</p></details>
-    <details><summary>¿Es un emulador?</summary><p>No para las apps convertibles: la parte web de la APK corre tal cual como app de escritorio. Para las nativas, AnyDroid no finge: te prepara el paquete para un runtime (Waydroid en Linux, emulador oficial en Windows) y te dice por qué.</p></details>
+    <details><summary>¿Es un emulador?</summary><p>No para las apps convertibles: la parte web de la APK corre tal cual en tu navegador desde el .exe. Para las nativas, AnyDroid no finge: el .exe las instala y abre en el runtime Android de tu PC (emulador oficial, BlueStacks, LDPlayer…) y te dice por qué no puede ser conversión nativa.</p></details>
     <details><summary>¿Mis archivos se suben a algún servidor?</summary><p>No. Todo el análisis y la conversión ocurren en tu navegador. Puedes desconectar internet después de cargar la página y seguirá funcionando.</p></details>
     <details><summary>¿De dónde saco las APK?</summary><p>De tus propias apps y juegos. AnyDroid no incluye ni distribuye ninguna app, igual que AnyPS5 no incluye juegos. Usa solo APKs que tengas derecho a usar.</p></details>
-    <details><summary>¿Por qué el ejecutable de escritorio se compila en mi PC?</summary><p>Una página web no puede compilar ni firmar binarios de Windows/Linux desde el navegador. AnyDroid genera el proyecto completo y listo: un comando (<code>npm run dist:win</code>) y tienes tu .exe portable o tu AppImage.</p></details>
-    <details><summary>¿Funciona con .apks / .xapk?</summary><p>Sí: analiza la APK base del paquete dividido. Ten en cuenta que los splits de idioma, densidad o arquitectura no van incluidos en la conversión.</p></details>
+    <details><summary>¿Cómo funciona el .exe? ¿Por qué no es conversión nativa?</summary><p>El .exe es un lanzador Windows real con tu app dentro. Si la app es web, la sirve en tu propio PC (127.0.0.1) y la abre en el navegador: conversión de verdad, sin emulador. Si es nativa ARM, convertirla a Windows nativo exigiría recompilar desde el código fuente o reimplementar Android entero: ninguna web puede hacer eso, y quien te lo prometa te está vendiendo un emulador disfrazado. El .exe de AnyDroid lleva la APK completa dentro, busca el runtime Android de tu PC, la instala (con splits y OBB si es XAPK) y la abre. Si no tienes runtime, te guía a instalar el oficial gratuito y al reabrir el .exe funciona. Va sin firmar, así que SmartScreen puede avisar de «editor desconocido»: <em>Más información → Ejecutar de todas formas</em>.</p></details>
+    <details><summary>¿Y el proyecto Electron de escritorio?</summary><p>Sigue estando como descarga extra para apps web: un comando (<code>npm run dist:win</code>) y tienes tu .exe portable o tu AppImage compilado por ti. Pero ya no hace falta para tener un .exe: el botón principal te lo da directo.</p></details>
+    <details><summary>¿Funciona con .xapk / .apks / .apkm?</summary><p>Sí, completo: detecta el formato (XAPK por su <code>manifest.json</code>, APKM por <code>info.json</code>, APKS por <code>toc.pb</code>/<code>splits/</code>), analiza la APK base fusionando las librerías de los splits ABI, y los splits de idioma/densidad/arquitectura y los OBB <strong>sí van incluidos</strong> en el .exe y en los paquetes: se instalan todos juntos con <code>install-multiple</code> y cada OBB se copia a su ruta en <code>Android/obb/</code>.</p></details>
     <details><summary>¿Está afiliado a Google o Android?</summary><p>No. AnyDroid es un proyecto independiente. Android es una marca de Google LLC.</p></details>
   </section>
 </main>

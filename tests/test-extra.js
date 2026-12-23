@@ -161,7 +161,7 @@ async function main() {
     const demo = core.buildDemoApk();
     const a = await core.analyzeApk(demo.bytes, demo.name, () => {});
     const apkPart = { data: demo.bytes, size: demo.bytes.length, crc: core.crc32(demo.bytes) };
-    const bundle = core.buildRuntimeBundle(a, 'linux', apkPart);
+    const bundle = await core.buildRuntimeBundle(a, 'linux', apkPart);
     check('paquete runtime incluye la APK como referencia, sin copia',
       bundle.parts.includes(demo.bytes));
     check('paquete runtime: tamano total coherente',

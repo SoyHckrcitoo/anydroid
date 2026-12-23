@@ -60,10 +60,10 @@ async function main() {
   check('unity: bloqueo Play Services', na.blockers.some(b => b.includes('Play Services')));
   check('unity: sin raiz web', !na.webRoot);
 
-  const linuxBundle = core.buildRuntimeBundle(na, 'linux');
+  const linuxBundle = await core.buildRuntimeBundle(na, 'linux');
   const lz = new core.ZipReader(Buffer.concat(linuxBundle.parts.map(x=>Buffer.from(x))));
   check('bundle linux: apk + script + informe', lz.has('app.apk') && lz.has('jugar.sh') && lz.has('anydroid-informe.json'));
-  const winBundle = core.buildRuntimeBundle(na, 'windows');
+  const winBundle = await core.buildRuntimeBundle(na, 'windows');
   const winz = new core.ZipReader(Buffer.concat(winBundle.parts.map(x=>Buffer.from(x))));
   check('bundle windows: apk + bat', winz.has('app.apk') && winz.has('jugar.bat'));
 

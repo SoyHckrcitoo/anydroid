@@ -174,7 +174,7 @@
     fb.hidden = false;
     $('appIcon').hidden = true;
     if (a.iconEntry) {
-      a.zip.extract(a.iconEntry).then(function (data) {
+      (a.iconZip || a.zip).extract(a.iconEntry).then(function (data) {
         var type = /\.webp$/i.test(a.iconEntry.name) ? 'image/webp' : 'image/png';
         iconUrl = URL.createObjectURL(new Blob([data], { type: type }));
         var img = $('appIcon');
@@ -194,7 +194,17 @@
       var map = { 21: '5.0', 22: '5.1', 23: '6.0', 24: '7.0', 25: '7.1', 26: '8.0', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16' };
       return sdk ? ('Android ' + (map[sdk] || '') + ' (API ' + sdk + ')').replace('  ', ' ') : null;
     };
+    var pi = a.packageInfo || { format: 'apk', apks: [], obbs: [] };
+    var formatLabel = { apk: 'APK', xapk: 'XAPK', apks: 'APKS', apkm: 'APKM', dividido: 'Paquete dividido' }[pi.format] || pi.format.toUpperCase();
     $('facts').innerHTML =
+      fact('Formato', formatLabel) +
+      fact('APKs dentro', pi.apks.length > 1
+        ? pi.apks.length + ': ' + pi.apks.map(function (x) { return x.name + ' (' + x.role + ')'; }).join(', ')
+        : null) +
+      fact('Splits', pi.apks.length > 1 ? (pi.apks.length - 1) + ' (van incluidos en el .exe y en los paquetes)' : null) +
+      fact('OBBs', pi.obbs.length
+        ? pi.obbs.length + ': ' + pi.obbs.map(function (o) { return o.name + ' → /sdcard/' + o.installPath; }).join(', ')
+        : null) +
       fact('Motor', a.engine.name) +
       fact('Paquete', a.manifest.packageName) +
       fact('Version', a.manifest.versionName ? a.manifest.versionName + (a.manifest.versionCode ? ' (' + a.manifest.versionCode + ')' : '') : null) +
@@ -251,7 +261,7 @@
       var old = btn.textContent;
       btn.textContent = 'Generando…';
       Promise.resolve().then(make).then(function (out) {
-        var blob = out.blob || (out.parts ? new Blob(out.parts, { type: 'application/zip' }) : null);
+        var blob = out.blob || (out.parts ? new Blob(out.parts, { type: out.type || 'application/zip' }) : null);
         download(out.name, blob || out.bytes);
         log('Descargado: ' + out.name + ' (' + core.humanBytes(out.size || out.bytes.length) + ').');
       }).catch(function (err) {
@@ -264,26 +274,72 @@
     $('downloads').appendChild(btn);
   }
 
+  var stubPromise = null;
+  function loadStub() {
+    if (stubPromise) return stubPromise;
+    stubPromise = new Promise(function (resolve, reject) {
+      function decode() {
+        var b64 = window.AnyDroidStubBase64;
+        if (!b64) { reject(new Error('No se cargo el lanzador .exe (stub.js).')); return; }
+        var bytes = new Uint8Array(Math.floor(b64.length * 3 / 4) + 3);
+        var used = 0;
+        for (var i = 0; i < b64.length; i += 32768) {
+          var bin = atob(b64.slice(i, i + 32768));
+          for (var j = 0; j < bin.length; j++) bytes[used++] = bin.charCodeAt(j);
+        }
+        resolve(bytes.subarray(0, used));
+      }
+      if (window.AnyDroidStubBase64) { decode(); return; }
+      var script = document.createElement('script');
+      script.src = 'stub.js';
+      script.onload = decode;
+      script.onerror = function () {
+        stubPromise = null;
+        reject(new Error('No se pudo cargar stub.js (el lanzador .exe).'));
+      };
+      document.head.appendChild(script);
+    });
+    return stubPromise;
+  }
+
   function buildDownloads(a) {
     $('downloads').innerHTML = '';
+    function apkPart() {
+      return (currentFile && currentFile.blob)
+        ? { data: currentFile.blob, size: currentFile.size, crc: currentFile.crc }
+        : null;
+    }
+    /* .exe funcional SIEMPRE: web sin emulador; nativa se instala y se abre
+       en el runtime Android del PC (el propio .exe busca adb/emulador). */
+    addButton(a.webRoot
+      ? 'Descargar .exe funcional (Windows, sin emulador)'
+      : 'Descargar .exe funcional (Windows)', true, function () {
+      return loadStub().then(function (stubBytes) {
+        return core.buildWindowsExe(a, apkPart(), stubBytes, log);
+      });
+    });
+    var note = $('exeNote');
+    if (note) {
+      note.textContent = a.webRoot
+        ? 'El .exe lleva tu app web dentro y la abre en el navegador sin emulador. Va sin firmar: si Windows SmartScreen avisa de «editor desconocido», pulsa Más información → Ejecutar de todas formas.'
+        : 'El .exe lleva la APK completa' +
+          (a.packageInfo && a.packageInfo.apks.length > 1 ? ' con todos sus splits' : '') +
+          (a.packageInfo && a.packageInfo.obbs.length ? ' y sus OBB' : '') +
+          ' dentro: al abrirlo se instala y se abre en el runtime Android de tu PC (emulador oficial, BlueStacks, LDPlayer…). Si no tienes ninguno, el propio .exe te guía a instalar el oficial gratuito. No es conversión nativa ARM: ninguna web puede hacer eso. Va sin firmar: si SmartScreen avisa de «editor desconocido», pulsa Más información → Ejecutar de todas formas.';
+    }
     if (a.webRoot) {
-      addButton('App de escritorio (Windows/Linux/Mac)', true, function () {
+      addButton('App de escritorio (Windows/Linux/Mac)', false, function () {
         return core.buildElectronZip(a, log);
       });
       addButton('Version web jugable', false, function () {
         return core.buildWebZip(a, log);
       });
     }
-    function apkPart() {
-      return (currentFile && currentFile.blob)
-        ? { data: currentFile.blob, size: currentFile.size, crc: currentFile.crc }
-        : null;
-    }
-    addButton('Paquete Linux con la APK completa (Waydroid)', !a.webRoot, function () {
-      return core.buildRuntimeBundle(a, 'linux', apkPart());
+    addButton('Paquete Linux con la APK completa (Waydroid)', false, function () {
+      return core.buildRuntimeBundle(a, 'linux', apkPart(), log);
     });
     addButton('Paquete Windows con la APK completa (emulador oficial)', false, function () {
-      return core.buildRuntimeBundle(a, 'windows', apkPart());
+      return core.buildRuntimeBundle(a, 'windows', apkPart(), log);
     });
     addButton('Informe de compatibilidad (JSON)', false, function () {
       return {

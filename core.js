@@ -483,26 +483,35 @@
     { id: 'cordova', name: 'Cordova / Ionic (web)', test: function (c) { return c.has('assets/www/cordova.js') || c.has('assets/www/cordova_plugins.js'); } }
   ];
 
-  function analyzeApk(bytes, fileName, log) {
+  function baseNameOf(name) {
+    var parts = String(name || '').split('/');
+    return parts[parts.length - 1];
+  }
+  function isConfigApk(name) {
+    var b = baseNameOf(name).toLowerCase();
+    return /^config\./.test(b) || /^split_config/.test(b) || /^split_.*\.apk$/.test(b);
+  }
+  function splitRole(name) {
+    var b = baseNameOf(name).toLowerCase();
+    if (/(arm64|armeabi|v8a|v7a|x86|mips)/.test(b)) return 'abi';
+    if (/(xxxhdpi|xxhdpi|xhdpi|hdpi|mdpi|ldpi|tvdpi|nodpi|dpi)/.test(b)) return 'densidad';
+    if (/^config\.[a-z]{2,3}(-[a-z]{2})?\.apk$/.test(b) ||
+        /(^|[._-])(es|en|fr|de|it|pt|ja|ko|zh|ru|ar|hi|nl|pl|tr|uk|vi|th|id|ms|sv|da|fi|no|cs|el|he|hu|ro|sk|bg|hr|sr|sl|lt|lv|et|ca|eu|gl)([._-]|$)/.test(b)) return 'idioma';
+    if (!/^config\./.test(b) && !/^split_config/.test(b)) return 'asset-pack';
+    return 'otro';
+  }
+  var ABI_MACHINE = { 'arm64-v8a': 'AArch64', 'armeabi-v7a': 'ARM', 'armeabi': 'ARM', 'x86': 'x86', 'x86_64': 'x86-64' };
+
+  function analyzeApk(bytes, fileName, log, opts) {
     log = log || function () {};
+    opts = opts || {};
     var zip = new ZipReader(bytes);
     var splitNote = null;
 
-    /* .apks / .xapk / .apkm: ZIP con varias APK dentro */
+    /* .xapk / .apks / .apkm: ZIP con varias APK (base + splits) y quiza OBB */
     var innerApks = zip.entries.filter(function (e) { return /\.apk$/i.test(e.name); });
     if (!zip.has('AndroidManifest.xml') && innerApks.length) {
-      var base = innerApks.filter(function (e) { return /(^|\/)base\.apk$/i.test(e.name); })[0] ||
-        innerApks.slice().sort(function (a, b) { return b.size - a.size; })[0];
-      log('Paquete dividido detectado: analizando ' + base.name + ' (' + innerApks.length + ' APK dentro).');
-      return zip.extract(base).then(function (inner) {
-        return analyzeApk(inner, base.name, log).then(function (res) {
-          res.splitNote = 'Es un paquete dividido (' + innerApks.length + ' APK). Se analizo ' + base.name +
-            '; los splits de idioma/densidad/ABI no van incluidos en la conversion.';
-          res.originalBytes = bytes;
-          res.originalName = fileName;
-          return res;
-        });
-      });
+      return analyzeContainer(zip, bytes, fileName, innerApks, log);
     }
 
     log('APK abierta: ' + zip.entries.length + ' archivos, ' + humanBytes(bytes.length) + '.');
@@ -531,6 +540,15 @@
 
     return Promise.all([manifestP, dexP, libsP]).then(function (all) {
       var manifest = all[0], dexes = all[1], libs = all[2];
+      /* Librerias que viven en los splits (tipico: libunity.so solo en el
+         split ARM64 de un XAPK): sin fusionarlas el veredicto sale mal. */
+      if (opts.extraLibs && opts.extraLibs.length) {
+        var seenLib = {};
+        libs.forEach(function (l) { seenLib[l.path] = true; });
+        opts.extraLibs.forEach(function (l) {
+          if (!seenLib[l.path]) { libs.push(l); seenLib[l.path] = true; }
+        });
+      }
       var dexStrings = dexes.length ? dexes[0].stringList : [];
       var dexText = null;
       var ctx = {
@@ -655,11 +673,165 @@
         verdict: verdict,
         score: score,
         iconEntry: iconEntry,
+        iconZip: zip,
         totals: totals,
         splitNote: splitNote,
+        packageInfo: {
+          format: 'apk',
+          apks: [{ name: fileName, size: bytes.length, role: 'base', entry: null }],
+          obbs: [],
+          expansions: [],
+          containerManifest: null
+        },
+        containerZip: null,
         signed: zip.entries.some(function (e) { return /^META-INF\/.*\.(RSA|DSA|EC)$/i.test(e.name); }) ||
           zip.has('META-INF/MANIFEST.MF')
       };
+    });
+  }
+
+  /* Paquete dividido completo: XAPK (manifest.json), APKM (info.json),
+     APKS (toc.pb o splits/) o dividido generico. Se analiza la APK base,
+     se fusionan las librerias de los splits ABI/pequenos y los OBB quedan
+     mapeados a su ruta de instalacion: splits+OBB SI van en el .exe y en
+     los paquetes, nunca se tira nada. */
+  function analyzeContainer(zip, bytes, fileName, innerApks, log) {
+    var ext = (fileName.match(/\.([a-z0-9]+)$/i) || [])[1];
+    ext = ext ? ext.toLowerCase() : '';
+    function readJson(name) {
+      return zip.extractByName(name).then(function (b) {
+        if (!b) return null;
+        try { return JSON.parse(utf8Decode(b)); } catch (e) { return null; }
+      }).catch(function () { return null; });
+    }
+    return Promise.all([readJson('manifest.json'), readJson('info.json')]).then(function (jsons) {
+      var manifestJson = jsons[0], infoJson = jsons[1];
+      var format;
+      if (manifestJson && manifestJson.package_name) format = 'xapk';
+      else if (infoJson) format = 'apkm';
+      else if (zip.has('toc.pb') || zip.list('splits/').length) format = 'apks';
+      else if (ext === 'xapk' || ext === 'apks' || ext === 'apkm') format = ext;
+      else format = 'dividido';
+      var containerManifest = manifestJson || infoJson || null;
+      var containerPkg = (containerManifest &&
+        (containerManifest.package_name || containerManifest.packageName || containerManifest.package)) || null;
+
+      /* APK base: nunca un config/split; base.apk, luego <paquete>.apk,
+         luego la mayor que no sea config. */
+      var nonConfig = innerApks.filter(function (e) { return !isConfigApk(e.name); });
+      var pool = nonConfig.length ? nonConfig : innerApks;
+      var base = pool.filter(function (e) { return baseNameOf(e.name).toLowerCase() === 'base.apk'; })[0] ||
+        (containerPkg && pool.filter(function (e) {
+          return baseNameOf(e.name).toLowerCase() === (containerPkg + '.apk').toLowerCase();
+        })[0]) ||
+        pool.slice().sort(function (a, b) { return b.size - a.size; })[0];
+
+      var apks = [{ name: base.name, size: base.size, role: 'base', entry: base }];
+      innerApks.forEach(function (e) {
+        if (e !== base) apks.push({ name: e.name, size: e.size, role: splitRole(e.name), entry: e });
+      });
+
+      var expansions = [];
+      if (manifestJson && Array.isArray(manifestJson.expansions)) {
+        expansions = manifestJson.expansions.map(function (x) {
+          return {
+            file: x && x.file ? String(x.file) : '',
+            installPath: x && x.install_path ? sanitizePath(String(x.install_path)) : null
+          };
+        }).filter(function (x) { return x.file; });
+      }
+      var obbEntries = zip.entries.filter(function (e) { return /\.obb$/i.test(e.name); });
+
+      log('Paquete ' + format.toUpperCase() + ' detectado: ' + apks.length + ' APK dentro (base: ' +
+        base.name + ')' + (obbEntries.length ? ' y ' + obbEntries.length + ' OBB' : '') + '.');
+
+      /* Escanear splits ABI y splits pequenos (<32 MB) leyendo su indice ZIP
+         para fusionar abis/libs. Los splits enormes de assets no se abren. */
+      var extraLibs = [];
+      var chain = Promise.resolve();
+      apks.slice(1).forEach(function (apk) {
+        if (apk.role !== 'abi' && apk.size >= 32 * 1024 * 1024) return;
+        chain = chain.then(function () {
+          return zip.extract(apk.entry).then(function (splitBytes) {
+            var sz = new ZipReader(splitBytes);
+            sz.entries.forEach(function (e) {
+              var m = e.name.match(/^lib\/([^/]+)\/([^/]+\.so)$/);
+              if (m) {
+                extraLibs.push({
+                  path: e.name, abi: m[1], name: m[2], size: e.size,
+                  machine: ABI_MACHINE[m[1]] || null, fromSplit: apk.name
+                });
+              }
+            });
+          }).catch(function (err) {
+            log('Aviso: no se pudo escanear el split ' + apk.name + ' (' + err.message + ').');
+          });
+        });
+      });
+
+      return chain.then(function () {
+        if (extraLibs.length) {
+          log('Librerias encontradas en los splits: ' +
+            extraLibs.map(function (l) { return l.name + ' (' + l.abi + ')'; }).join(', ') + '.');
+        }
+        return zip.extract(base);
+      }).then(function (inner) {
+        return analyzeApk(inner, base.name, log, { extraLibs: extraLibs });
+      }).then(function (res) {
+        var pkg = res.manifest.packageName || containerPkg;
+        if (!res.manifest.packageName && containerPkg) res.manifest.packageName = containerPkg;
+        var cm = containerManifest || {};
+        if (!res.manifest.versionName && (cm.version_name || cm.versionName)) {
+          res.manifest.versionName = String(cm.version_name || cm.versionName);
+        }
+        if ((res.manifest.versionCode === null || res.manifest.versionCode === undefined) &&
+            (cm.version_code !== undefined || cm.versionCode !== undefined)) {
+          res.manifest.versionCode = cm.version_code !== undefined ? cm.version_code : cm.versionCode;
+        }
+        var containerName = cm.name || cm.apk_title || cm.title || cm.app_name || null;
+        if (!res.manifest.label && containerName) {
+          res.appName = String(containerName).trim();
+          res.slug = slugify(res.appName);
+        } else if (!res.manifest.label && baseNameOf(base.name).toLowerCase() === 'base.apk') {
+          var stem = fileName.replace(/\.(apk|apks|xapk|apkm)$/i, '').replace(/[-_]+/g, ' ').trim();
+          if (stem) {
+            res.appName = stem.charAt(0).toUpperCase() + stem.slice(1);
+            res.slug = slugify(res.appName);
+          }
+        }
+
+        var obbs = obbEntries.map(function (e) {
+          var bn = baseNameOf(e.name);
+          var exp = expansions.filter(function (x) {
+            return x.file === e.name || baseNameOf(x.file) === bn;
+          })[0];
+          var installPath = (exp && exp.installPath) ||
+            (pkg ? 'Android/obb/' + pkg + '/' + bn : 'Android/obb/' + bn);
+          return { name: e.name, size: e.size, installPath: sanitizePath(installPath), entry: e };
+        });
+
+        res.packageInfo = {
+          format: format,
+          apks: apks,
+          obbs: obbs,
+          expansions: expansions,
+          containerManifest: containerManifest
+        };
+        res.containerZip = zip;
+        res.originalBytes = bytes;
+        res.originalName = fileName;
+        res.fileName = fileName;
+        res.size = bytes.length;
+        var splitCount = apks.length - 1;
+        res.splitNote = 'Es un paquete ' + format.toUpperCase() + ' con ' + apks.length + ' APK (base' +
+          (splitCount ? ' + ' + splitCount + ' splits' : '') + ')' +
+          (obbs.length ? ' y ' + obbs.length + ' OBB' : '') +
+          '. Los splits y los OBB sí van incluidos en el .exe y en los paquetes: se instalan ' +
+          'todos juntos (install-multiple) y cada OBB se copia a su ruta en Android/obb/.';
+        var iconEntry = zip.get('icon.png') || zip.get('icon.jpg') || zip.get('icon.webp');
+        if (iconEntry) { res.iconEntry = iconEntry; res.iconZip = zip; }
+        return res;
+      });
     });
   }
 
@@ -857,9 +1029,14 @@
   }
 
   function reportObject(analysis) {
+    var pi = analysis.packageInfo || { format: 'apk', apks: [], obbs: [], expansions: [] };
     return {
       herramienta: 'AnyDroid',
       archivo: analysis.originalName,
+      formato: pi.format,
+      apksDentro: pi.apks.map(function (a) { return { nombre: a.name, bytes: a.size, rol: a.role }; }),
+      obbs: pi.obbs.map(function (o) { return { nombre: o.name, bytes: o.size, rutaInstalacion: o.installPath }; }),
+      expansiones: pi.expansions,
       tamanoBytes: analysis.size,
       app: analysis.appName,
       paquete: analysis.manifest.packageName,
@@ -882,91 +1059,284 @@
     };
   }
 
-  /* apkPart: {data, size, crc} con la APK COMPLETA como Blob original, sin
-     copiarla en memoria. Sin apkPart se usan los bytes ya leidos. */
-  function buildRuntimeBundle(analysis, platform, apkPart) {
+  function safeFileName(name, fallback) {
+    var clean = baseNameOf(String(name || '')).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '');
+    return clean || fallback || 'archivo';
+  }
+  function uniqueFileName(name, used) {
+    if (!used[name]) { used[name] = true; return name; }
+    var dot = name.lastIndexOf('.');
+    var stem = dot > 0 ? name.slice(0, dot) : name;
+    var ext = dot > 0 ? name.slice(dot) : '';
+    for (var i = 2; ; i++) {
+      var candidate = stem + '-' + i + ext;
+      if (!used[candidate]) { used[candidate] = true; return candidate; }
+    }
+  }
+  function cfgValue(v) {
+    return String(v === null || v === undefined ? '' : v).replace(/[\r\n|]+/g, ' ').trim();
+  }
+  function launcherActivity(analysis) {
+    var pkg = analysis.manifest.packageName || '';
+    var act = analysis.manifest.launcherActivity || '';
+    if (!act) return '';
+    if (act.charAt(0) === '.') return pkg + act;
+    if (act.indexOf('.') < 0) return pkg + '.' + act;
+    return act;
+  }
+  function isContainer(analysis) {
+    return !!(analysis.packageInfo && analysis.packageInfo.format !== 'apk' && analysis.containerZip);
+  }
+  /* Extrae secuencialmente cada APK interna a apks/ y cada OBB a obb/ en el
+     ZipWriter. Devuelve los nombres usados, en orden base primero. Nunca se
+     mete el contenedor renombrado a .apk: eso no instala en ningun sitio. */
+  function addContainerParts(analysis, w, log) {
+    log = log || function () {};
+    var pi = analysis.packageInfo;
+    var usedApk = {}, usedObb = {};
+    var apkNames = pi.apks.map(function (a) { return uniqueFileName(safeFileName(a.name, 'base.apk'), usedApk); });
+    var obbNames = pi.obbs.map(function (o) { return uniqueFileName(safeFileName(o.name, 'datos.obb'), usedObb); });
+    var chain = Promise.resolve();
+    pi.apks.forEach(function (a, i) {
+      chain = chain.then(function () {
+        return analysis.containerZip.extract(a.entry).then(function (data) {
+          w.add('apks/' + apkNames[i], data);
+          log('Incluida APK ' + (i + 1) + '/' + pi.apks.length + ': ' + a.name +
+            ' (' + a.role + ', ' + humanBytes(a.size) + ').');
+        });
+      });
+    });
+    pi.obbs.forEach(function (o, i) {
+      chain = chain.then(function () {
+        return analysis.containerZip.extract(o.entry).then(function (data) {
+          w.add('obb/' + obbNames[i], data);
+          log('Incluido OBB: ' + o.name + ' -> /sdcard/' + o.installPath + '.');
+        });
+      });
+    });
+    return chain.then(function () { return { apkNames: apkNames, obbNames: obbNames }; });
+  }
+
+  /* .exe funcional SIEMPRE: stub Win32 real + ZIP payload anexado (overlay).
+     - App web: el .exe sirve la web en 127.0.0.1 y abre el navegador, sin
+       emulador ni runtime Android.
+     - App nativa: el .exe lleva la APK (o base+splits+OBB del XAPK/APKS/APKM)
+       y la instala y abre en el runtime Android del PC (emulador oficial,
+       BlueStacks, LDPlayer...). NO es conversion nativa ARM: eso no existe
+       de forma general y AnyDroid no lo finge.
+     apkPart: {data,size,crc} con la APK unica completa como Blob, sin copiar. */
+  function buildWindowsExe(analysis, apkPart, stubBytes, log) {
+    log = log || function () {};
+    if (!stubBytes || stubBytes.length < 2 || stubBytes[0] !== 0x4d || stubBytes[1] !== 0x5a) {
+      return Promise.reject(new Error('Falta el lanzador .exe de AnyDroid (stub invalido). Recarga la pagina e intentalo otra vez.'));
+    }
+    var pkg = analysis.manifest.packageName || '';
+    var w = new ZipWriter();
+    var cfg = [
+      'mode=' + (analysis.webRoot ? 'web' : 'android'),
+      'app=' + cfgValue(analysis.appName),
+      'slug=' + cfgValue(analysis.slug),
+      'package=' + cfgValue(pkg),
+      'activity=' + cfgValue(launcherActivity(analysis))
+    ];
+    var finish = function () {
+      w.add('anydroid.cfg', cfg.join('\n') + '\n');
+      /* anydroid.cfg tiene que ser la primera entrada del payload */
+      w.files.unshift(w.files.pop());
+      var payload = w.buildParts();
+      log('Generado ' + analysis.slug + '.exe (' +
+        humanBytes(stubBytes.length + payload.size) + '): lanzador Windows + ' +
+        (analysis.webRoot ? 'tu app web dentro, sin emulador.' : 'tu APK completa dentro.'));
+      return {
+        name: analysis.slug + '.exe',
+        parts: [stubBytes].concat(payload.parts),
+        size: stubBytes.length + payload.size,
+        mode: analysis.webRoot ? 'web' : 'android',
+        type: 'application/octet-stream'
+      };
+    };
+    if (analysis.webRoot) {
+      cfg.push('webroot=web');
+      return extractWebFiles(analysis, log).then(function (files) {
+        var hasBridge = false;
+        files.forEach(function (f) {
+          if (f.name === 'index.html') w.add('web/index.html', injectBridge(utf8Decode(f.data)));
+          else {
+            if (f.name === 'anydroid-bridge.js') hasBridge = true;
+            w.add('web/' + f.name, f.data);
+          }
+        });
+        if (!hasBridge) w.add('web/anydroid-bridge.js', BRIDGE_JS);
+        return finish();
+      });
+    }
+    if (isContainer(analysis)) {
+      return addContainerParts(analysis, w, log).then(function (names) {
+        names.apkNames.forEach(function (n) { cfg.push('apk=apks/' + n); });
+        analysis.packageInfo.obbs.forEach(function (o, i) {
+          cfg.push('obb=obb/' + names.obbNames[i] + '|' + sanitizePath(o.installPath));
+        });
+        return finish();
+      });
+    }
+    var singleName = safeFileName(analysis.slug + '.apk', 'app.apk');
+    if (apkPart) w.addPart('apks/' + singleName, apkPart.data, apkPart.size, apkPart.crc);
+    else w.add('apks/' + singleName, analysis.originalBytes);
+    cfg.push('apk=apks/' + singleName);
+    return Promise.resolve(finish());
+  }
+
+  /* Paquete con runtime (ZIP). apkPart: {data,size,crc} con la APK unica
+     COMPLETA como Blob original, sin copiarla en memoria. En contenedores
+     XAPK/APKS/APKM van base+splits en apks/ y los OBB en obb/, extraidos. */
+  function buildRuntimeBundle(analysis, platform, apkPart, log) {
+    log = log || function () {};
     var w = new ZipWriter();
     var pkg = analysis.manifest.packageName || 'paquete.desconocido';
-    if (apkPart) w.addPart('app.apk', apkPart.data, apkPart.size, apkPart.crc);
-    else w.add('app.apk', analysis.originalBytes);
-    w.add('anydroid-informe.json', JSON.stringify(reportObject(analysis), null, 2));
-    if (platform === 'linux') {
-      w.add('jugar.sh', [
-        '#!/usr/bin/env bash',
-        'set -e',
-        'cd "$(dirname "$0")"',
-        'if ! command -v waydroid >/dev/null 2>&1; then',
-        '  echo "Falta Waydroid (runtime Android para Linux, gratuito y de codigo abierto)."',
-        '  echo "Instalalo siguiendo https://docs.waydro.id/usage/install-on-desktops"',
-        '  echo "y vuelve a ejecutar este script."',
-        '  exit 1',
-        'fi',
-        'waydroid session start >/dev/null 2>&1 || true',
-        'sleep 3',
-        'echo "Instalando ' + analysis.appName + '..."',
-        'waydroid app install app.apk',
-        'echo "Abriendo..."',
-        'waydroid app launch ' + pkg,
-        ''
-      ].join('\n'));
+    var act = launcherActivity(analysis);
+    var container = isContainer(analysis);
+    var prepare;
+    if (container) {
+      prepare = addContainerParts(analysis, w, log);
+    } else if (apkPart) {
+      w.addPart('app.apk', apkPart.data, apkPart.size, apkPart.crc);
+      prepare = Promise.resolve({ apkNames: [], obbNames: [] });
+    } else {
+      w.add('app.apk', analysis.originalBytes);
+      prepare = Promise.resolve({ apkNames: [], obbNames: [] });
+    }
+    return prepare.then(function (names) {
+      var pi = analysis.packageInfo || { apks: [], obbs: [] };
+      var multi = container && names.apkNames.length > 1;
+      var baseApkPath = container ? 'apks/' + names.apkNames[0] : 'app.apk';
+      w.add('anydroid-informe.json', JSON.stringify(reportObject(analysis), null, 2));
+      var contenido = container
+        ? 'Dentro van base + splits en apks/ (' + names.apkNames.join(', ') + ')' +
+          (names.obbNames.length ? ' y los OBB en obb/ (' + names.obbNames.join(', ') + ')' : '') +
+          ', extraidos del paquete original. Nada se ha tirado.'
+        : 'app.apk es tu archivo completo, sin modificar.';
+      if (platform === 'linux') {
+        var sh = [
+          '#!/usr/bin/env bash',
+          'cd "$(dirname "$0")"',
+          'if ! command -v waydroid >/dev/null 2>&1; then',
+          '  echo "Falta Waydroid (runtime Android para Linux, gratuito y de codigo abierto)."',
+          '  echo "Instalalo siguiendo https://docs.waydro.id/usage/install-on-desktops"',
+          '  echo "y vuelve a ejecutar este script."',
+          '  exit 1',
+          'fi',
+          'waydroid session start >/dev/null 2>&1 || true',
+          'sleep 3',
+          'echo "Instalando ' + analysis.appName + ' (APK base)..."',
+          'waydroid app install "' + baseApkPath + '" || echo "Aviso: Waydroid no acepto la APK base."'
+        ];
+        if (container && (multi || names.obbNames.length)) {
+          sh.push(
+            'if command -v adb >/dev/null 2>&1; then',
+            '  echo "Instalando splits y OBB con adb (hace falta un dispositivo/emulador visible)..."');
+          if (multi) {
+            sh.push('  adb install-multiple -r -g ' +
+              names.apkNames.map(function (n) { return '"apks/' + n + '"'; }).join(' ') +
+              ' || echo "Aviso honesto: adb no pudo instalar los splits (sin dispositivo visible?). La app puede fallar o faltarle datos."');
+          }
+          pi.obbs.forEach(function (o, i) {
+            var dir = o.installPath.split('/').slice(0, -1).join('/');
+            sh.push('  adb shell mkdir -p "/sdcard/' + dir + '"');
+            sh.push('  adb push "obb/' + names.obbNames[i] + '" "/sdcard/' + o.installPath +
+              '" || echo "Aviso honesto: no se pudo copiar el OBB ' + names.obbNames[i] + '."');
+          });
+          sh.push('else',
+            '  echo "Aviso honesto: sin adb no se pueden instalar los splits ni copiar los OBB en Waydroid desde este script."',
+            '  echo "Instala las Platform Tools (https://developer.android.com/tools/releases/platform-tools), conecta adb a tu runtime y reejecuta."',
+            '  echo "Mientras tanto solo esta instalada la APK base: la app puede fallar o faltarle datos."',
+            'fi');
+        }
+        sh.push('echo "Abriendo..."', 'waydroid app launch ' + pkg, '');
+        w.add('jugar.sh', sh.join('\n'));
+        w.add('LEEME-ANYDROID.txt', [
+          analysis.appName + ' en Linux — paquete AnyDroid',
+          '===========================================',
+          '',
+          'Veredicto: ' + analysis.verdict.title,
+          analysis.verdict.detail,
+          '',
+          contenido,
+          '',
+          'Como jugar:',
+          '  1. Instala Waydroid: https://docs.waydro.id/usage/install-on-desktops',
+          '  2. bash jugar.sh',
+          '',
+          'Waydroid corre Android en un contenedor sobre tu kernel Linux: rinde',
+          'mucho mejor que un emulador clasico, pero no es conversion nativa.',
+          'AnyDroid no incluye Waydroid ni la app.',
+          ''
+        ].join('\n'));
+        var builtLinux = w.buildParts();
+        return { name: analysis.slug + '-linux-anydroid.zip', parts: builtLinux.parts, size: builtLinux.size };
+      }
+      var bat = [
+        '@echo off',
+        'cd /d %~dp0',
+        'where adb >nul 2>nul',
+        'if errorlevel 1 (',
+        '  echo Falta adb. Instala Android Studio o las Platform Tools de Google:',
+        '  echo https://developer.android.com/tools/releases/platform-tools',
+        '  echo Arranca un emulador Android y vuelve a ejecutar este archivo.',
+        '  echo O usa el .exe de AnyDroid, que busca adb y el emulador el solo.',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        'echo Dispositivos Android visibles:',
+        'adb devices',
+        'echo Instalando ' + analysis.appName + '...'
+      ];
+      if (multi) {
+        bat.push('adb install-multiple -r -g ' +
+          names.apkNames.map(function (n) { return '"apks\\' + n + '"'; }).join(' '));
+      } else {
+        bat.push('adb install -r -g "' + baseApkPath.replace(/\//g, '\\') + '"');
+      }
+      bat.push('if errorlevel 1 (',
+        '  echo La instalacion ha fallado: mira el error de adb justo encima.',
+        '  echo Suele ser que no hay emulador arrancado o que la app no es compatible.',
+        '  pause',
+        '  exit /b 1',
+        ')');
+      if (container) {
+        pi.obbs.forEach(function (o, i) {
+          var dir = o.installPath.split('/').slice(0, -1).join('/');
+          bat.push('echo Copiando OBB ' + names.obbNames[i] + ' a /sdcard/' + o.installPath + '...');
+          bat.push('adb shell mkdir -p "/sdcard/' + dir + '"');
+          bat.push('adb push "obb\\' + names.obbNames[i] + '" "/sdcard/' + o.installPath + '"');
+        });
+      }
+      bat.push('echo Abriendo...');
+      if (act) bat.push('adb shell am start -n ' + pkg + '/' + act);
+      else bat.push('adb shell monkey -p ' + pkg + ' -c android.intent.category.LAUNCHER 1');
+      bat.push('pause', '');
+      w.add('jugar.bat', bat.join('\r\n'));
       w.add('LEEME-ANYDROID.txt', [
-        analysis.appName + ' en Linux — paquete AnyDroid',
-        '===========================================',
+        analysis.appName + ' en Windows — paquete AnyDroid',
+        '=============================================',
         '',
         'Veredicto: ' + analysis.verdict.title,
         analysis.verdict.detail,
         '',
-        'Como jugar:',
-        '  1. Instala Waydroid: https://docs.waydro.id/usage/install-on-desktops',
-        '  2. bash jugar.sh',
+        contenido,
         '',
-        'Waydroid corre Android en un contenedor sobre tu kernel Linux: rinde',
-        'mucho mejor que un emulador clasico, pero no es conversion nativa.',
-        'AnyDroid no incluye Waydroid ni la app: app.apk es tu archivo, tal cual.',
+        'Como jugar:',
+        '  1. Instala Android Studio (gratis) y crea un emulador, o usa el',
+        '     emulador oficial de Google Play Games para PC si la app esta alli.',
+        '  2. Arranca el emulador.',
+        '  3. Doble clic en jugar.bat: instala tu APK' + (multi ? ' con todos sus splits' : '') + ' y la abre.',
+        '',
+        'Esto es runtime/emulador, no conversion nativa, y AnyDroid no lo',
+        'disfraza de otra cosa.',
         ''
-      ].join('\n'));
-      var builtLinux = w.buildParts();
-      return { name: analysis.slug + '-linux-anydroid.zip', parts: builtLinux.parts, size: builtLinux.size };
-    }
-    w.add('jugar.bat', [
-      '@echo off',
-      'cd /d %~dp0',
-      'where adb >nul 2>nul',
-      'if errorlevel 1 (',
-      '  echo Falta adb. Instala Android Studio o las Platform Tools de Google:',
-      '  echo https://developer.android.com/tools/releases/platform-tools',
-      '  echo Arranca un emulador Android y vuelve a ejecutar este archivo.',
-      '  pause',
-      '  exit /b 1',
-      ')',
-      'echo Dispositivos Android visibles:',
-      'adb devices',
-      'echo Instalando ' + analysis.appName + '...',
-      'adb install -r app.apk',
-      'echo Abriendo...',
-      'adb shell monkey -p ' + pkg + ' -c android.intent.category.LAUNCHER 1',
-      'pause',
-      ''
-    ].join('\r\n'));
-    w.add('LEEME-ANYDROID.txt', [
-      analysis.appName + ' en Windows — paquete AnyDroid',
-      '=============================================',
-      '',
-      'Veredicto: ' + analysis.verdict.title,
-      analysis.verdict.detail,
-      '',
-      'Como jugar:',
-      '  1. Instala Android Studio (gratis) y crea un emulador, o usa el',
-      '     emulador oficial de Google Play Games para PC si la app esta alli.',
-      '  2. Arranca el emulador.',
-      '  3. Doble clic en jugar.bat: instala tu APK y la abre.',
-      '',
-      'Esto es runtime/emulador, no conversion nativa, y AnyDroid no lo',
-      'disfraza de otra cosa. app.apk es tu archivo, sin modificar.',
-      ''
-    ].join('\r\n'));
-    var builtWin = w.buildParts();
-    return { name: analysis.slug + '-windows-anydroid.zip', parts: builtWin.parts, size: builtWin.size };
+      ].join('\r\n'));
+      var builtWin = w.buildParts();
+      return { name: analysis.slug + '-windows-anydroid.zip', parts: builtWin.parts, size: builtWin.size };
+    });
   }
 
   /* APK de ejemplo (app web) para probar sin tener ninguna a mano */
@@ -999,7 +1369,8 @@
     ZipReader: ZipReader, ZipWriter: ZipWriter,
     parseManifest: parseManifest, parseDex: parseDex, parseElfMachine: parseElfMachine,
     analyzeApk: analyzeApk, buildWebZip: buildWebZip, buildElectronZip: buildElectronZip,
-    buildRuntimeBundle: buildRuntimeBundle, reportObject: reportObject,
+    buildRuntimeBundle: buildRuntimeBundle, buildWindowsExe: buildWindowsExe,
+    reportObject: reportObject,
     buildDemoApk: buildDemoApk, humanBytes: humanBytes, slugify: slugify,
     crc32: crc32, crc32Update: crc32Update, zipParts: zipParts,
     utf8Encode: utf8Encode, utf8Decode: utf8Decode
