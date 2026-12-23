@@ -291,7 +291,7 @@
       }
       if (window.AnyDroidStubBase64) { decode(); return; }
       var script = document.createElement('script');
-      script.src = 'stub.js';
+      script.src = 'stub.js?v=0.3.0';
       script.onload = decode;
       script.onerror = function () {
         stubPromise = null;
